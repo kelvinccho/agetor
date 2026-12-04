@@ -15,6 +15,7 @@ PipelineHat   (pipeline parent only)  status-tinted band, full-bleed
 title         type icon inline first, then the title; wraps, never clamped
 identity      agent · model · mode, ONE truncating text line
 status        quiet stats (icon + number), then chips (stack, fx pause)
+schedule      (scheduled tasks only) block · next run chip, then a blocked chip
 preview       first prose paragraph of the prompt, 2 lines, or no line
 repo · branch truncating; drift chip wraps to its own line
 actions       primary button(s) + ⋯
@@ -24,6 +25,7 @@ actions       primary button(s) + ⋯
 - **Unread dot** (`data-card-overlay`) sits on the corner, over the hat on a pipeline card. **`AwaitingGlow`** is the last child. The awaiting ring and glow are the shared ones from `lib/awaiting.ts` and `components/ui/awaiting-glow.tsx`; the pipeline `StepNode` uses them too, so don't change them for the card.
 - **Identity.** A pipeline parent shows model · mode only (the profile is per step). A profile shows its name (`task-card-agent-profile`, the harness id as tooltip). The identity text is one `truncate` span.
 - **Chip versus stat.** `CardChip` (`h-5`, 10 px, fully rounded, bordered) is used only where colour carries meaning: the account stack (`StackBadge`), an fx pause and the branch-drift marker. Activity counts (background tasks, terminals, todo progress, sent files) are `CardStat`: icon + number, no border. Variable text inside a chip sits in an inner `truncate` span.
+- **Schedule row** (`TaskCardSchedule`, `data-part="schedule"`): an info chip `task-card-schedule` naming the schedule block and the next run, and a warning chip `task-card-blocked` while dependencies hold the task back. Only the block name truncates; the run time ("Tomorrow 06:00", "Not planned yet") is short and bounded, so it keeps its width. The data comes from the schedule panel's blocks (`scheduleIndex`, `lib/schedule.ts`), passed down as `Column`'s `scheduleByTask`, not from the task row. The bounds spec seeds a `scheduled` state with a worst-case block name.
 - **The rule that keeps the card whole:** never put `shrink-0` on a variable-length element (a name, a model, a branch). Fixed-size things only: icons, a count, the separator dot, buttons, the drift chip. The repo name is bounded by `max-w-[45%]`.
 - **Preview.** `promptPreview(prompt)` (`lib/prompt-preview.ts`) is rendering-only: it drops front matter, headings, tables, fences, rules and HTML comments, takes the first prose paragraph, strips inline markdown and caps at 280 characters. Inline stripping runs on a bounded prefix (the emphasis pattern is quadratic), and the cut is moved to the close of any link, image or code span it fell inside when that close is within 8 KB, so a presigned URL never previews as raw `[text](https://…`. A span that closes farther away is left cut: it is not worth a quadratic scan. A prompt with no prose falls back to its stripped text, and an empty result omits the line. Stored prompts stay raw.
 - **Tokens.** Colour comes from semantic tokens only. Answer is `bg-warning-solid text-warning-solid-foreground`; Stop is `bg-danger text-danger-foreground` (the shared `destructive` variant is 3.60:1 with white text in light mode); Done is `bg-transparent` (the outline variant paints `bg-background`, a hole in dark mode). A new token goes in `index.css` (both themes) and `tailwind.config.js` together.
@@ -66,7 +68,7 @@ dnd-kit's keyboard sensor listens on the **document**, so a drag that outlived t
 
 ## Hooks e2e relies on
 
-Keep these: root `cursor-grab` and `data-task-id`; test ids `task-card-pipeline` (on the hat, with `data-status`), `task-card-agent-profile`, `task-card-stack-badge`, `task-card-repositories`, `task-card-branch-drift`, `task-card-pipeline-review`, `task-card-more`, `sent-files-badge`, `fx-paused-badge`; the stat titles `"N of M tasks done"` (text `N/M`), `"N background task(s) running"`, `"N open terminal(s)"`; the button names `Run`, `Stop`, `Open`, `Done`, `Answer`/`Answer (N)`, `Review`; `data-part` markers (`title`, `identity`, `status`, `preview`, `meta`, `actions`).
+Keep these: root `cursor-grab` and `data-task-id`; test ids `task-card-pipeline` (on the hat, with `data-status`), `task-card-agent-profile`, `task-card-stack-badge`, `task-card-repositories`, `task-card-branch-drift`, `task-card-pipeline-review`, `task-card-more`, `sent-files-badge`, `fx-paused-badge`; the stat titles `"N of M tasks done"` (text `N/M`), `"N background task(s) running"`, `"N open terminal(s)"`; the button names `Run`, `Stop`, `Open`, `Done`, `Answer`/`Answer (N)`, `Review`; `data-part` markers (`title`, `identity`, `status`, `schedule`, `preview`, `meta`, `actions`); test ids `task-card-schedule` and `task-card-blocked`.
 
 ## Guardrail
 

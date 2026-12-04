@@ -105,6 +105,9 @@ const STATES: { key: string; patch: Partial<Task> }[] = [
   { key: "pipe-running", patch: { title: LONG_TITLE, column: "running", unread: true, pipelineId: "pipe-1", pipelineRun: run({ pipelineName: PIPE_LONG, status: "running", history: [rec(1, "s1"), rec(2, "s2"), rec(3, "s3", null)], active: [{ stepId: "s3", taskId: "t3", seq: 3 }] }), model: MODEL_LONG, mode: "auto", ...ALL_COUNTS, ...STACK(), workdir: `${WORKDIR}/agetor`, branch: "fix/agetor-card-ui-improvement", baseRef: "a1b2c3d4", hasOpenableRun: false } },
   { key: "pipe-gate", patch: { title: "Ship the inbox watcher behind a setting", column: "review", pipelineId: "pipe-1", pipelineRun: run({ status: "review", history: [...[1, 2, 3, 4, 5].map((n) => rec(n, `s${n}`)), rec(6, "s6", null, null)], humanSteps: [{ stepId: "s6", seq: 6, startedAt: 6, arrivals: [] }] }), model: "opus-5.5", mode: "auto", ...STACK(), workdir: `${WORKDIR}/acme-sync`, branch: "feature/acme-sync-inbox-session-watch", baseRef: "a1b2c3d4" } },
   { key: "pipe-done", patch: { title: "Acme Sync - Keep the inbox watched for the whole session", column: "review", pipelineId: "pipe-1", pipelineRun: run({ pipelineName: "Zebra Pipeline (No Audio)", status: "done", history: loopHistory() }), model: "opus-5.5", mode: "auto", ...STACK(), workdir: `${WORKDIR}/acme-sync`, branch: "feature/acme-sync-inbox-session-watch", checkoutBranch: "main", baseRef: "a1b2c3d4" } },
+  // Queued in a schedule block with a very long name and blocked by two tasks
+  // (the block comes from `stubSchedule` below).
+  { key: "scheduled", patch: { title: "Bump every dev dependency to its latest minor", priority: "low", model: "opus-5.5", mode: "auto", workdir: `${WORKDIR}/agetor`, branch: null, baseRef: "a1b2c3d4" } },
   { key: "pipe-blocked", patch: { title: "Bug fix flow for the drag-and-drop regression", taskType: "bug", column: "blocked", pipelineId: "pipe-1", pipelineRun: run({ status: "blocked", history: [rec(1, "s1"), rec(2, "s2"), rec(3, "s3"), rec(4, "s4", null)], active: [{ stepId: "s4", taskId: "t4", seq: 4 }], blocked: [{ taskId: "t4", stepId: "s4", kind: "handoff-missing", message: "Bug Fix ended without a handoff" }] }), model: "opus-5.5", mode: "auto", workdir: `${WORKDIR}/agetor`, branch: "fix/drag-drop-same-column", baseRef: "a1b2c3d4" } },
 ];
 
@@ -140,6 +143,26 @@ async function mergeFixtures(page: Page, backend: E2EBackend, byId: Map<string, 
     });
     await route.fulfill({ response, json: Array.isArray(body) ? merge(body) : { ...body, tasks: merge(body.tasks) } });
   });
+}
+
+const BLOCK_LONG = "Overnight dependency upgrades and documentation tidy-ups for every repository";
+
+/** Answers `GET /schedule/blocks` (src/shared/schedule.ts) with one block
+ *  queuing `taskId`, so its card shows the schedule and blocked chips. */
+async function stubSchedule(page: Page, taskId: string): Promise<void> {
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "authorization, content-type, *",
+    "access-control-allow-methods": "GET, OPTIONS",
+  };
+  const next = Date.now() + 3_600_000;
+  await page.route((u) => u.pathname === "/schedule/blocks", (route) =>
+    route.request().method() === "OPTIONS"
+      ? route.fulfill({ status: 204, headers: cors })
+      : route.fulfill({
+        headers: cors,
+        json: { blocks: [{ id: "b-long", name: BLOCK_LONG, days: [1, 2, 3, 4, 5], start: "22:00", end: "06:00", concurrency: 2, nextRunAt: next, queue: [{ taskId, nextRunAt: next, blockedBy: ["x", "y"] }] }] },
+      }));
 }
 
 function report(results: CardCheckResult[], byId: Map<string, string>): string {
@@ -178,6 +201,7 @@ for (const theme of ["light", "dark"] as const) {
     const byId = await seed(request, backend);
     await putPreference(request, backend, "theme", theme);
     await mergeFixtures(page, backend, byId);
+    await stubSchedule(page, [...byId].find(([, k]) => k === "scheduled")![0]);
     await gotoApp(page, backend.bootBase);
     // The board hides archived cards by default.
     await page.getByTitle("Filter by archive state").selectOption("all");
@@ -187,6 +211,9 @@ for (const theme of ["light", "dark"] as const) {
     for (const s of STATES) {
       await expect(page.locator(`[data-task-id="${[...byId].find(([, k]) => k === s.key)![0]}"]`)).toBeVisible({ timeout: 15_000 });
     }
+    const scheduled = page.locator(`[data-task-id="${[...byId].find(([, k]) => k === "scheduled")![0]}"]`);
+    await expect(scheduled.getByTestId("task-card-schedule")).toContainText(BLOCK_LONG);
+    await expect(scheduled.getByTestId("task-card-blocked")).toBeVisible();
     // Let the fixture-driven rows settle (two polls) before measuring.
     await page.waitForTimeout(2_500);
 

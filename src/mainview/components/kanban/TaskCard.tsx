@@ -14,6 +14,8 @@ import { taskTypeMeta, type HarnessLimitState, type HarnessStack, type Task } fr
 import { TaskCardActions } from "./TaskCardActions";
 import { TaskCardMeta } from "./TaskCardMeta";
 import { TaskCardIdentity, TaskCardStatus } from "./TaskCardStatus";
+import { TaskCardSchedule } from "./TaskCardSchedule";
+import type { TaskScheduleInfo } from "@/lib/schedule";
 
 /**
  * A kanban card (layout C1; contract: docs/architecture/task-card.md).
@@ -69,9 +71,13 @@ interface Props {
   /** True while this task's menu is open (App's `menuTaskId`): drives the
    *  `⋯` button's `aria-expanded`, per the ARIA menu-button pattern. */
   menuOpen?: boolean;
+  /** Where the task is queued in the schedule, if anywhere: the block, its
+   *  next run and whether a dependency blocks it (`TaskCardSchedule`). Kept
+   *  identical between polls by `useSchedule`, so the memo still holds. */
+  schedule?: TaskScheduleInfo;
 }
 
-function TaskCardImpl({ task, homeDir, stacks = [], limitStates = [], onStart, onCancel, onOpen, onOpenAttention, onReviewPipeline, onMarkDone, isOpen, onContextMenu, menuOpen = false }: Props) {
+function TaskCardImpl({ task, homeDir, stacks = [], limitStates = [], onStart, onCancel, onOpen, onOpenAttention, onReviewPipeline, onMarkDone, isOpen, onContextMenu, menuOpen = false, schedule }: Props) {
   const { archived, awaiting } = taskActionFlags(task);
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, isDragging } = useDraggable({
     id: task.id,
@@ -236,6 +242,7 @@ function TaskCardImpl({ task, homeDir, stacks = [], limitStates = [], onStart, o
         </h3>
         <TaskCardIdentity task={task} />
         <TaskCardStatus task={task} stacks={stacks} limitStates={limitStates} />
+        {schedule && <TaskCardSchedule schedule={schedule} />}
         {preview && (
           <p data-part="preview" className="line-clamp-2 text-xs leading-normal text-muted-foreground">
             {preview}

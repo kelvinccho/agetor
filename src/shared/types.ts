@@ -1,5 +1,6 @@
 import { ANTIGRAVITY_GOOGLE_DEFAULT_MODE, antigravityDefaultMode, antigravitySignInClass } from "./antigravity-gate.ts";
 import { OPENCODE_DEFAULT_MODEL } from "./opencode.ts";
+import type { TaskPriority } from "./schedule.ts";
 
 export type ColumnId = "backlog" | "ready" | "running" | "blocked" | "review" | "done";
 
@@ -2280,6 +2281,12 @@ export interface Task {
    * value (default "task"; migration 020 backfills legacy rows).
    */
   taskType: TaskType;
+  /**
+   * Scheduling priority. Only a `"low"` backlog task can go in a schedule
+   * block (`isSchedulableTask`, src/shared/schedule.ts). Optional until the
+   * scheduler backend adds it; absent reads as not schedulable.
+   */
+  priority?: TaskPriority;
   /** Branch name created for this task. Set after the worktree is first materialized. */
   branch: string | null;
   /**
