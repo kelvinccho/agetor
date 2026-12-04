@@ -465,6 +465,8 @@ export const ROUTE_POLICY: Record<string, PolicyEntry> = {
   "/tasks/:id/unarchive": { POST: CLI },
   // `:name` is a repository's workspace name, never a path: no pathParams.
   "/tasks/:id/repositories/:name": { DELETE: CLI },
+  // Task dependencies: ids only, never a path.
+  "/tasks/:id/dependencies": { POST: CLI },
   "/tasks/:id/pipeline": { GET: remote("observe") },
   "/tasks/:id/pipeline/advance": { POST: CLI },
   "/tasks/:id/pipeline/review": { POST: remote("respond", "signed") },

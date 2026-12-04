@@ -2331,3 +2331,54 @@ describe("add antigravity: the default mode follows the account's sign-in class"
     expect(createTaskCalls).toEqual([]);
   });
 });
+
+// ── --depends-on (docs/architecture/task-dependencies.md) ─────────────────
+
+test("parseAdd: --depends-on is repeatable and defaults to none", () => {
+  expect(parseAdd([]).dependsOn).toEqual([]);
+  expect(parseAdd(["--depends-on", "aaaa", "--depends-on", "bbbb"]).dependsOn).toEqual(["aaaa", "bbbb"]);
+});
+
+test("parseAdd: --depends-on needs a value", () => {
+  expect(() => parseAdd(["--depends-on"])).toThrow(/needs a value/);
+  expect(() => parseAdd(["--depends-on", "--start"])).toThrow(/needs a value/);
+});
+
+test("cmdAdd: --depends-on with --start is a usage error, before any request", async () => {
+  currentClient = null;
+  await expect(cmdAdd(["--title", "t", "--prompt", "p", "--depends-on", "aaaa", "--start"], flags())).rejects.toThrow(
+    /--depends-on cannot be combined with --start/,
+  );
+});
+
+test("cmdAdd: --depends-on resolves prefixes to full ids and sends them; the task stays in backlog", async () => {
+  const sent: CreateTaskInput[] = [];
+  const depA = "aaaaaaaa-1111-dep";
+  currentClient = {
+    listTasks: async () => [{ id: depA }, { id: "bbbbbbbb-2222-other" }],
+    createTask: async (input: CreateTaskInput) => {
+      sent.push(input);
+      return { id: "cccccccc-new", title: input.title, dependsOn: input.dependsOn ?? [] } as unknown as Task;
+    },
+    startTask: async () => {
+      throw new Error("must not start");
+    },
+  } as unknown as AgetorClient;
+  await cmdAdd(["--title", "t", "--prompt", "p", "--depends-on", "aaaa", "--agent", "claude-code"], flags({ json: true }));
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.dependsOn).toEqual([depA]);
+  expect(sent[0]!.column).toBeUndefined();
+});
+
+test("cmdAdd: an unknown --depends-on id fails before the task is created", async () => {
+  let created = 0;
+  currentClient = {
+    listTasks: async () => [],
+    createTask: async () => {
+      created++;
+      return {} as Task;
+    },
+  } as unknown as AgetorClient;
+  await expect(cmdAdd(["--title", "t", "--prompt", "p", "--depends-on", "zzzz"], flags())).rejects.toThrow(/no task matches/);
+  expect(created).toBe(0);
+});

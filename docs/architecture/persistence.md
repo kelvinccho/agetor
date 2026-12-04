@@ -219,6 +219,13 @@ members. It does not snapshot `harness_swap_events` itself (a test that writes
 history should clean up after itself). Model:
 [harness-stacks.md](harness-stacks.md).
 
+## Task dependencies (migration 100)
+
+`100_task_dependencies.sql` adds three nullable `tasks` columns and the partial index `idx_tasks_depends_on`; the feature is [task-dependencies.md](task-dependencies.md).
+
+- `depends_on` (JSON id list, NULL = none), `dependency_state` (JSON `TaskDependencyState`) and `dependency_started_at` (the compare-and-set auto-start claim).
+- All three are **server-managed**: `depends_on` is written by `tasks.insert` and `tasks.setDependsOn`, the other two only by the dependency scheduler (`setDependencyState`, `claimDependencyAutoStart`, `releaseDependencyAutoStart`). Skipped by the generic `tasks.update`, not in `ALLOWED_PATCH_FIELDS`, never bumping `updated_at`. Additive, no backfill, no new revision trigger.
+
 ## Pipeline helpers (migration 099)
 
 `099_pipeline_helpers.sql` adds three `tasks` columns and the partial index `idx_tasks_helper_of`; the feature is [pipelines.md](pipelines.md#delegation).

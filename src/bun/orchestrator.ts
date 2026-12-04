@@ -21,6 +21,7 @@ import {
   type AppendedEvent,
   isHiddenContinuationUserText as dbIsHiddenContinuationUserText,
 } from "./db-async.ts";
+import { validateNewTaskDependencies } from "./task-dependencies.ts";
 import { appendAndEmit, appendAndEmitBatched } from "./run-emit-queue.ts";
 import type { ColumnMoveGuard, TaskSnapshot } from "./db-core/ops/orchestrator-ops.ts";
 import { markStalled, clearStalled } from "./stall-registry.ts";
@@ -836,6 +837,18 @@ async function saveStatusLineQuietly(
     if (run) console.warn(`[agetor] failed to persist ${stream} line for run ${runId}:`, err);
     return null;
   }
+}
+
+/**
+ * Record a status line in a task's history, on one of its own runs. Used by
+ * the dependency scheduler to note an auto-start
+ * (docs/architecture/task-dependencies.md). A run of another task (a pipeline
+ * start answers with its step's run) is skipped: the line belongs to `taskId`.
+ */
+export async function recordTaskStatusLine(taskId: string, runId: string, data: string): Promise<void> {
+  const run = await runs.get(runId);
+  if (!run || run.taskId !== taskId) return;
+  await saveStatusLineQuietly(runId, taskId, data);
 }
 
 /** Fan a persisted event out to `/tasks/:id/events` subscribers. History
@@ -14035,6 +14048,10 @@ export async function createTask(
   if (typeof input.prompt === "string" && isHiddenContinuationUserText(input.prompt)) {
     return { error: HIDDEN_CONTINUATION_REFUSAL };
   }
+  // Task dependencies (docs/architecture/task-dependencies.md): every id must
+  // name an existing, visible task. Checked before any side effect.
+  const dependencies = await validateNewTaskDependencies(input.dependsOn);
+  if (!dependencies.ok) return { error: dependencies.error };
   const now = Date.now();
   // Only the trimmed, explicitly-provided workdir counts as user intent. We
   // still fall back to process.cwd() for the task itself so direct API
@@ -14569,6 +14586,7 @@ export async function createTask(
     pipelineRun: pipeline ? initialPipelineRunState(pipeline) : null,
     pipelineParentId: null,
     pipelineStepId: null,
+    dependsOn: dependencies.dependsOn,
     references: input.references ?? [],
     // Brand-new tasks start with an empty backlog; drafts are added later from
     // the run panel.

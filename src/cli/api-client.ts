@@ -846,6 +846,18 @@ export class AgetorClient {
     return this.req("DELETE", `/tasks/${encodeURIComponent(taskId)}/agent-profile`);
   }
 
+  /** `POST /tasks/:id/dependencies` — add, remove or clear the tasks this task
+   *  waits on. Returns the updated `Task`; 400 `{error, code}` on a
+   *  self-dependency, unknown id, pipeline step or cycle, 404 unknown task,
+   *  409 a pipeline step task. */
+  async editTaskDependencies(
+    taskId: string,
+    edit: { add?: string[]; remove?: string[]; clear?: boolean },
+  ): Promise<Task> {
+    const res = await this.req<{ task: Task }>("POST", `/tasks/${encodeURIComponent(taskId)}/dependencies`, edit);
+    return res.task;
+  }
+
   /** `DELETE /tasks/:id/repositories/:name` — remove one repository from a
    *  multi-repository task (issue #291): a clean checkout is detached, the
    *  repository's branch is kept. Returns the updated `Task`; 404 unknown
@@ -1126,6 +1138,10 @@ export interface CreateTaskInput {
    *  the CLI (`agetor add --pipeline`) enforces that client-side before this
    *  ever reaches the wire, mirroring `agentProfileId`'s own guard. */
   pipelineId?: string;
+  /** Ids of the tasks this one waits on (docs/architecture/task-dependencies.md);
+   *  400 on an unknown id. The task auto-starts from backlog once every one
+   *  reaches review or done. */
+  dependsOn?: string[];
 }
 
 /** Body shared by `POST /agent-profiles` and `PATCH /agent-profiles/:id`

@@ -672,3 +672,41 @@ test("an older core that ignores ?archived= still gets the client-side archive f
   expect(outputs.join("\n")).toContain("live one");
   expect(outputs.join("\n")).not.toContain("gone one");
 });
+
+// ── task dependencies (docs/architecture/task-dependencies.md) ─────────────
+
+test("needs column: a backlog task waiting on a dependency names it", async () => {
+  currentClient = makeClient([
+    task({
+      column: "backlog",
+      dependsOn: ["aaaaaaaa1111"],
+      dependencyState: { status: "waiting", deps: [{ id: "aaaaaaaa1111", title: "A", column: "running", state: "pending" }] },
+    }),
+  ]);
+  await cmdLs([], flags);
+  expect(dataRowLine()).toContain("⧗ waits on aaaaaaaa");
+});
+
+test("needs column: a blocked dependency says why", async () => {
+  currentClient = makeClient([
+    task({
+      column: "backlog",
+      dependsOn: ["aaaaaaaa1111"],
+      dependencyState: { status: "blocked", deps: [{ id: "aaaaaaaa1111", title: "A", column: "blocked", state: "failed" }] },
+    }),
+  ]);
+  await cmdLs([], flags);
+  expect(dataRowLine()).toContain("✗ blocked: aaaaaaaa failed");
+});
+
+test("needs column: no dependency hint once the task left backlog", async () => {
+  currentClient = makeClient([
+    task({
+      column: "running",
+      dependsOn: ["aaaaaaaa1111"],
+      dependencyState: { status: "started", startedAt: 1, deps: [{ id: "aaaaaaaa1111", title: "A", column: "done", state: "satisfied" }] },
+    }),
+  ]);
+  await cmdLs([], flags);
+  expect(dataRowLine()).not.toContain("waits on");
+});

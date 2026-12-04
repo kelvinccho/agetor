@@ -50,6 +50,7 @@ import { agentProfileSummary, asProfileError, matchAgentProfileRef } from "../..
 import { matchPipelineRef } from "../../shared/pipeline.ts";
 import { escapeControlChars, escapeFreeText } from "../../shared/terminal-text.ts";
 import { isMultiRepoTask } from "../../shared/multi-repo.ts";
+import { resolveDependencyRefs } from "../dependencies.ts";
 
 export interface AddOpts {
   title?: string;
@@ -92,6 +93,9 @@ export interface AddOpts {
    *  — enforced by `assertPipelineFlagCombo`. Resolved to an id via
    *  `matchPipelineRef` in `cmdAdd`. */
   pipeline?: string;
+  /** `--depends-on <id>` (repeatable): full ids or unique prefixes of the tasks
+   *  this one waits on, resolved in `cmdAdd`. */
+  dependsOn: string[];
 }
 
 /**
@@ -112,7 +116,7 @@ export function parseRepoSpec(raw: string): { path: string; baseRef?: string } {
 }
 
 export function parseAdd(args: string[]): AddOpts {
-  const o: AddOpts = { refs: [], repos: [] };
+  const o: AddOpts = { refs: [], repos: [], dependsOn: [] };
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     const val = (allowDash = false) => flagValue(args, ++i, a, allowDash);
@@ -140,6 +144,7 @@ export function parseAdd(args: string[]): AddOpts {
       case "--issue": o.issue = val(); break;
       case "--profile": o.profile = val(); break;
       case "--pipeline": o.pipeline = val(); break;
+      case "--depends-on": o.dependsOn.push(val()); break;
       default: break;
     }
   }
@@ -228,8 +233,19 @@ function assertPipelineFlagCombo(o: AddOpts): void {
   }
 }
 
+/** A task with dependencies waits in backlog and starts on its own; `--start`
+ *  would run it now, ignoring them, so the two are a usage error. */
+export function assertDependsOnStartCombo(o: Pick<AddOpts, "dependsOn" | "start">): void {
+  if (o.dependsOn.length > 0 && o.start) {
+    throw new Error(
+      "--depends-on cannot be combined with --start (the task starts on its own once its dependencies reach review or done)",
+    );
+  }
+}
+
 export async function cmdAdd(args: string[], flags: Flags): Promise<void> {
   const o = parseAdd(args);
+  assertDependsOnStartCombo(o);
   assertProfileFlagCombo(o);
   assertPipelineFlagCombo(o);
   assertRepoIsolationCombo(o);
@@ -259,6 +275,8 @@ export async function cmdAdd(args: string[], flags: Flags): Promise<void> {
   const explicit = Boolean(o.title) && Boolean(prompt);
 
   const client = await getClient(flags);
+  // Resolved up front so a typo'd or ambiguous id fails before the wizard runs.
+  const dependsOn = await resolveDependencyRefs(client, o.dependsOn);
 
   // `--issue <url>` seeds title/prompt from the issue + its comment thread
   // (same route the app's issue dialogs and New Task form use) and stamps
@@ -404,6 +422,7 @@ export async function cmdAdd(args: string[], flags: Flags): Promise<void> {
     input.issueSnapshot = issueSnapshot;
   }
   if (input.references?.length) warnMissingRefs(input.references);
+  if (dependsOn.length > 0) input.dependsOn = dependsOn;
 
   // Match the app's "Run task": create in "ready" when starting immediately.
   if (o.start) input.column = "ready";
@@ -488,6 +507,12 @@ export async function cmdAdd(args: string[], flags: Flags): Promise<void> {
   if (collapsedNote) out(c.dim(`  note: ${collapsedNote}`));
   if (startError) out(c.yellow(`  ! ${escapeFreeText(startError)}`));
   warnUnresolvedRefs(unresolvedRefsWarning);
+  if (dependsOn.length > 0 && !Array.isArray(task.dependsOn)) {
+    out(c.yellow("  ! the running core is too old for task dependencies — the task was created without them"));
+  } else if (dependsOn.length > 0) {
+    out(c.dim(`  waits on ${dependsOn.map((id) => id.slice(0, 8)).join(", ")} — starts on its own once they reach review or done`));
+    return;
+  }
   if (!started) out(c.dim(`  start it: agetor start ${task.id.slice(0, 8)}`));
 }
 

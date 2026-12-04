@@ -45,6 +45,11 @@ export const USAGE: Record<string, string> = {
     --issue <url>      seed title/prompt from a GitHub/GitLab issue + its thread
                         (needs --workdir, --repo, or cwd inside the repo;
                         --title/--prompt optional)
+    --depends-on <id>  wait for another task (repeatable; id or unique prefix).
+                        The task stays in backlog and starts on its own once
+                        every dependency reaches review or done; a failed,
+                        archived or deleted dependency blocks it instead.
+                        Cannot combine with --start
     --start            run immediately (creates in 'ready', not 'backlog')`,
 
   ls: `usage: agetor ls [filters]
@@ -166,6 +171,10 @@ export const USAGE: Record<string, string> = {
                   (repeatable). Its clean checkout is detached and its branch
                   is kept; uncommitted changes, a running task, a pipeline step
                   or its last repository refuse it. Not undoable from here.
+    --depends-on <id>   add a task this one waits on (repeatable; id or prefix)
+    --remove-dep <id>   remove a dependency (repeatable)   --clear-deps   remove all
+                  A self-dependency or a cycle is refused. Editing dependencies
+                  re-arms the one-time auto-start from backlog.
 
   Changing --agent to another account in the task's stack needs the run
   stopped; 'agetor switch-account <id>' instead waits for the end of the turn.`,

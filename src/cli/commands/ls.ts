@@ -1,4 +1,5 @@
 import { getClient, type Flags } from "../context.ts";
+import { dependencyNeedsText } from "../dependencies.ts";
 import { c, out, printJson, table } from "../output.ts";
 import type { HarnessLimitState, HarnessStack, Task } from "../../shared/types.ts";
 import { COLUMNS } from "../../shared/types.ts";
@@ -230,6 +231,10 @@ function needsCell(t: Task): string {
     const gates = (t.pipelineRun.humanSteps ?? []).length;
     parts.push(c.cyan(`pipeline review · ${gates} gate${gates === 1 ? "" : "s"}`));
   }
+  // A backlog task waiting on its dependencies (docs/architecture/task-dependencies.md):
+  // the blockers, or why it is blocked.
+  const deps = dependencyNeedsText(t);
+  if (deps) parts.push(deps.startsWith("✗") ? c.red(deps) : c.yellow(deps));
   // A step task (listed only under `--steps`) names its parent here so the
   // row is actionable — `agetor pipeline status <parent>` / `agetor show`. A
   // helper task also carries `pipelineParentId` but is not a step: it names

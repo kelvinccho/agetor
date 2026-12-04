@@ -301,6 +301,11 @@ const ROWS: Record<ClientMethod, Row> = {
     why: "task was never bound; detach is idempotent",
     call: () => client.detachTaskAgentProfile(fx.taskId),
   },
+  editTaskDependencies: {
+    expect: [200],
+    why: "clearing a task's (empty) dependency list; the CLI token reaches the handler",
+    call: () => client.editTaskDependencies(fx.taskId, { clear: true }),
+  },
   removeTaskRepository: {
     expect: [409],
     why: "the fixture is a single-repository task (`not-multi`); the CLI token reaches the handler",
