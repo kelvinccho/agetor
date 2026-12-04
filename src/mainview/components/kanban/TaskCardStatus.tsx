@@ -1,7 +1,8 @@
-import { Bot, ListTodo, Paperclip, PauseCircle, Terminal } from "lucide-react";
+import { Ban, Bot, Hourglass, ListTodo, Paperclip, PauseCircle, Terminal } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCountdown, fxPausedBadgeText, fxPausedBadgeTitle } from "@/lib/fx-auto-resume";
 import { activeCooldown, resolvedTaskModel, stackBadgeStateFor } from "@/lib/stack-badge";
+import { dependencyBadge } from "@/lib/dependency-badge";
 import type { HarnessLimitState, HarnessStack, Task } from "../../../shared/types.ts";
 import { asAgentKind, modelDisplayName } from "../../../shared/model-display.ts";
 import { isTaskFxPaused } from "../../../shared/fx-recovery.ts";
@@ -53,7 +54,7 @@ export function TaskCardIdentity({ task }: { task: Task }) {
 
 /**
  * The status row: quiet counts (icon + number) first, then the chips that
- * carry a colour meaning (account stack, fx pause). Renders nothing, and takes
+ * carry a colour meaning (account stack, dependencies, fx pause). Renders nothing, and takes
  * no gap, when the task has none of them.
  */
 export function TaskCardStatus({ task, stacks, limitStates }: { task: Task; stacks: HarnessStack[]; limitStates: HarnessLimitState[] }) {
@@ -66,6 +67,7 @@ export function TaskCardStatus({ task, stacks, limitStates }: { task: Task; stac
   const subagents = task.runningSubagents ?? 0;
   const todo = task.todoProgress && task.todoProgress.total > 0 ? task.todoProgress : null;
   const sent = task.sentFiles && task.sentFiles.length > 0 ? task.sentFiles : null;
+  const deps = dependencyBadge(task);
   return (
     <div
       data-part="status"
@@ -115,6 +117,15 @@ export function TaskCardStatus({ task, stacks, limitStates }: { task: Task; stac
        *  (`Task.fxRecovery`, server-managed). Gated on the shared
        *  `isTaskFxPaused`, never on `task.agent`. Text and title come from
        *  `@/lib/fx-auto-resume`: "paused" or a live "auto-resume m:ss". */}
+      {/* A backlog task waiting on other tasks (docs/architecture/task-dependencies.md):
+       *  "Blocked by …" while they run, "Blocked: … failed" when one failed,
+       *  was archived or deleted; the tooltip lists every dependency. */}
+      {deps && (
+        <CardChip tone="warning" data-testid="task-card-dependencies" data-status={deps.kind} title={deps.title}>
+          {deps.kind === "waiting" ? <Hourglass className="size-3 shrink-0" aria-hidden /> : <Ban className="size-3 shrink-0" aria-hidden />}
+          <span className="truncate">{deps.text}</span>
+        </CardChip>
+      )}
       {isTaskFxPaused(task) && task.fxRecovery && (
         <CardChip tone="warning" data-testid="fx-paused-badge" title={fxPausedBadgeTitle(task.fxRecovery)}>
           <PauseCircle className="size-3 shrink-0" aria-hidden />

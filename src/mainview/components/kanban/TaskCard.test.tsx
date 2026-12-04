@@ -461,3 +461,28 @@ describe("TaskCard repo · branch line", () => {
     expect(m).not.toContain("agetor/1f2e3d4c-fix-login");
   });
 });
+
+describe("TaskCard dependencies (docs/architecture/task-dependencies.md)", () => {
+  test("a waiting backlog card shows the blocked chip naming its dependency, truncating inside the chip", () => {
+    const out = html(
+      makeTask({
+        dependsOn: ["dep-1"],
+        dependencyState: { status: "waiting", deps: [{ id: "dep-1", title: "Build the API", column: "running", state: "pending" }] },
+      }),
+    );
+    expect(out).toContain('data-testid="task-card-dependencies"');
+    expect(out).toContain('data-status="waiting"');
+    expect(out).toContain("Blocked by Build the API");
+    expect(out).toMatch(/<span class="truncate">Blocked by Build the API<\/span>/);
+  });
+  test("no chip once the task left backlog", () => {
+    const out = html(
+      makeTask({
+        column: "running",
+        dependsOn: ["dep-1"],
+        dependencyState: { status: "started", startedAt: 1, deps: [{ id: "dep-1", title: "A", column: "done", state: "satisfied" }] },
+      }),
+    );
+    expect(out).not.toContain("task-card-dependencies");
+  });
+});
