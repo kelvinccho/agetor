@@ -68,6 +68,14 @@ export type TaskRow = {
   helper_of_task_id: string | null;
   helper_round: number | null;
   helper_profile_id: string | null;
+  // Task dependencies (migration 100): `depends_on` (JSON string[]),
+  // `dependency_state` (JSON `TaskDependencyState`) and the auto-start claim
+  // `dependency_started_at`. All server-managed: written by `tasks.insert`
+  // and their own targeted UPDATEs, never by the generic `update` SET clause.
+  // Optional so a row type built before the migration still type-checks.
+  depends_on?: string | null;
+  dependency_state?: string | null;
+  dependency_started_at?: number | null;
   // Per-task harness-stack failover state (migration 084), `TaskHarnessState`
   // JSON. Written exclusively by `tasks.setHarnessState`'s targeted UPDATE —
   // never the generic `insert`/`update` paths below (same rationale as

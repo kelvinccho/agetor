@@ -3,6 +3,7 @@ import { type AgentProfileSnapshot, type ImportedClaudeSession, type ImportedOpe
 import { mergeSentFiles as mergeSentFilesShared } from "../../shared/sent-files.ts";
 import { parseTaskFxRecovery } from "../../shared/fx-recovery.ts";
 import { isMultiRepoTask } from "../../shared/multi-repo.ts";
+import { parseDependsOn, parseTaskDependencyState, type DependencyNode, type TaskDependencyState } from "../../shared/task-dependencies.ts";
 import { appendTaskPr, firstPrUrl, legacyTaskPrs, parseTaskPrs } from "../../shared/task-prs.ts";
 import { foldPipelineStepCounts } from "./task-decoration.ts";
 import { ImportedClaudeSessionTaken, ImportedOpencodeSessionTaken, isUniqueConstraintError } from "./errors.ts";
@@ -85,6 +86,8 @@ export const toTaskRow = (r: TaskRow, counts: TaskCounts | undefined, decor: Tas
   helperOfTaskId: r.helper_of_task_id ?? null,
   helperRound: r.helper_round ?? null,
   helperProfileId: r.helper_profile_id ?? null,
+  dependsOn: parseDependsOn(r.depends_on ?? null),
+  dependencyState: parseTaskDependencyState(r.dependency_state ?? null),
   harnessState: parseTaskHarnessState(r.harness_state),
   checkoutBranch: r.checkout_branch ?? null,
   // Multi-repository rows keep their stored set — one entry included, once
@@ -275,11 +278,12 @@ export function makeTasks(conn: Database, deps: TasksDeps) {
           agent_profile_id, agent_profile,
           pipeline_id, pipeline_run, pipeline_parent_id, pipeline_step_id,
           helper_of_task_id, helper_round, helper_profile_id,
+          depends_on,
           checkout_branch,
           repositories, issue_repo_path,
           last_assistant_event_id, last_seen_event_id,
           run_id, created_at, updated_at, archived_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           t.id, t.title, t.prompt, t.column, t.agent, t.workdir, t.isolation,
           t.taskType,
@@ -304,6 +308,8 @@ export function makeTasks(conn: Database, deps: TasksDeps) {
           t.helperOfTaskId ?? null,
           t.helperRound ?? null,
           t.helperProfileId ?? null,
+          // NULL = no dependencies, so the partial index stays small.
+          (t.dependsOn ?? []).length > 0 ? JSON.stringify(parseDependsOn(t.dependsOn)) : null,
           t.checkoutBranch ?? null,
           // Multi-repo rows store their set; single-repo rows store '[]' and
           // `toTask` derives the one entry from the scalar columns above. A
@@ -320,7 +326,7 @@ export function makeTasks(conn: Database, deps: TasksDeps) {
       // Round-trip via `get` so the returned shape carries the computed
       // hasOpenableRun field (false for a brand-new task — but callers
       // that mutate t shouldn't accidentally get a stale shape).
-      return this.get(t.id) ?? { ...t, hasOpenableRun: false, pendingInteractionCount: 0, openTerminalCount: 0, todoProgress: t.todoProgress ?? null, sentFiles: null, fxRecovery: null, agentProfileId: t.agentProfileId ?? null, agentProfile: t.agentProfile ?? null, pipelineId: t.pipelineId ?? null, pipelineRun: t.pipelineRun ?? null, pipelineParentId: t.pipelineParentId ?? null, pipelineStepId: t.pipelineStepId ?? null, helperOfTaskId: t.helperOfTaskId ?? null, helperRound: t.helperRound ?? null, helperProfileId: t.helperProfileId ?? null, checkoutBranch: t.checkoutBranch ?? null, repositories: t.repositories ?? [], multiRepo: isMultiRepoTask(t), issueRepoPath: t.issueRepoPath ?? null, opencodeServer: readOpencodeServer(t.opencodeServer), importedClaude: null, importedOpencode: null, unread: false, hasAssistantMessages: false, archivedAt: null };
+      return this.get(t.id) ?? { ...t, hasOpenableRun: false, pendingInteractionCount: 0, openTerminalCount: 0, todoProgress: t.todoProgress ?? null, sentFiles: null, fxRecovery: null, agentProfileId: t.agentProfileId ?? null, agentProfile: t.agentProfile ?? null, pipelineId: t.pipelineId ?? null, pipelineRun: t.pipelineRun ?? null, pipelineParentId: t.pipelineParentId ?? null, pipelineStepId: t.pipelineStepId ?? null, helperOfTaskId: t.helperOfTaskId ?? null, helperRound: t.helperRound ?? null, helperProfileId: t.helperProfileId ?? null, dependsOn: parseDependsOn(t.dependsOn ?? []), dependencyState: null, checkoutBranch: t.checkoutBranch ?? null, repositories: t.repositories ?? [], multiRepo: isMultiRepoTask(t), issueRepoPath: t.issueRepoPath ?? null, opencodeServer: readOpencodeServer(t.opencodeServer), importedClaude: null, importedOpencode: null, unread: false, hasAssistantMessages: false, archivedAt: null };
     },
     /** `fast` is excluded from the patch type: it is only the derived echo of
      *  `speed` (the column migration 072 dropped), so a caller changes the tier
@@ -369,6 +375,11 @@ export function makeTasks(conn: Database, deps: TasksDeps) {
       // join the same skip list: written only by `tasks.insert`, when a helper
       // task is created, and never changed. A generic PATCH must never turn an
       // ordinary task into a helper or detach one from its step.
+      // `depends_on`/`dependency_state`/`dependency_started_at` (migration 100)
+      // join the same skip list: the dependency list is written only by
+      // `tasks.insert` and `tasks.setDependsOn` (after the core's cycle check),
+      // the state and the auto-start claim only by the dependency scheduler
+      // (docs/architecture/task-dependencies.md). None bump `updated_at`.
       // `checkout_branch` (migration 063) joins the same skip list: it's
       // written only by `tasks.insert` (create time) and
       // `tasks.setCheckoutBranch` below via its own targeted UPDATE. A generic
@@ -902,6 +913,119 @@ export function makeTasks(conn: Database, deps: TasksDeps) {
      * (multi-repository) set is returned. `tasks` is small and has no index on
      * `branch`; the scan is the whole table's two narrow columns, not its rows.
      */
+    /**
+     * Everything the dependency scheduler and the edit-time cycle check need,
+     * in one read (docs/architecture/task-dependencies.md): every task with a
+     * dependency list (`waiting`, archived ones included: their edges still
+     * count for cycles), and a `DependencyNode` for each of those and every
+     * task they name (`nodes`). A deleted dependency has no node.
+     */
+    dependencySnapshot(): {
+      waiting: Array<{
+        id: string;
+        column: Task["column"];
+        archivedAt: number | null;
+        dependsOn: string[];
+        dependencyState: TaskDependencyState | null;
+        dependencyStartedAt: number | null;
+      }>;
+      nodes: DependencyNode[];
+    } {
+      type WaitingRow = {
+        id: string; column: string; archived_at: number | null;
+        depends_on: string | null; dependency_state: string | null; dependency_started_at: number | null;
+      };
+      const rows = conn.query<WaitingRow, []>(
+        `SELECT id, "column", archived_at, depends_on, dependency_state, dependency_started_at
+           FROM tasks WHERE depends_on IS NOT NULL`,
+      ).all();
+      const waiting = rows.map((r) => ({
+        id: r.id,
+        column: r.column as Task["column"],
+        archivedAt: r.archived_at,
+        dependsOn: parseDependsOn(r.depends_on),
+        dependencyState: parseTaskDependencyState(r.dependency_state),
+        dependencyStartedAt: r.dependency_started_at,
+      }));
+      const ids = new Set<string>();
+      for (const w of waiting) {
+        ids.add(w.id);
+        for (const d of w.dependsOn) ids.add(d);
+      }
+      return { waiting, nodes: this.dependencyNodes([...ids]) };
+    },
+    /** `DependencyNode`s for the given ids (unknown ids are left out). */
+    dependencyNodes(ids: readonly string[]): DependencyNode[] {
+      type NodeRow = {
+        id: string; title: string; column: string; archived_at: number | null; depends_on: string | null;
+        pipeline_parent_id: string | null; last_run_status: string | null;
+      };
+      const nodes: DependencyNode[] = [];
+      const CHUNK = 500;
+      for (let i = 0; i < ids.length; i += CHUNK) {
+        const chunk = ids.slice(i, i + CHUNK);
+        const found = conn.query<NodeRow, string[]>(
+          `SELECT t.id, t.title, t."column", t.archived_at, t.depends_on, t.pipeline_parent_id,
+                  (SELECT r.status FROM runs r WHERE r.task_id = t.id
+                    ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1) AS last_run_status
+             FROM tasks t WHERE t.id IN (${chunk.map(() => "?").join(", ")})`,
+        ).all(...chunk);
+        for (const r of found) {
+          nodes.push({
+            id: r.id,
+            title: r.title,
+            column: r.column as Task["column"],
+            archivedAt: r.archived_at,
+            lastRunStatus: (r.last_run_status as DependencyNode["lastRunStatus"]) ?? null,
+            dependsOn: parseDependsOn(r.depends_on),
+            hidden: r.pipeline_parent_id != null,
+          });
+        }
+      }
+      return nodes;
+    },
+    /**
+     * Replace a task's dependency list (already validated by the core). Resets
+     * the derived state and the auto-start claim, so the task is evaluated
+     * afresh and may auto-start again. Never bumps `updated_at`.
+     */
+    setDependsOn(taskId: string, dependsOn: readonly string[]): Task | null {
+      const clean = parseDependsOn([...dependsOn]);
+      conn.run(
+        `UPDATE tasks SET depends_on = ?, dependency_state = NULL, dependency_started_at = NULL WHERE id = ?`,
+        [clean.length > 0 ? JSON.stringify(clean) : null, taskId],
+      );
+      return this.get(taskId);
+    },
+    /** Write the scheduler's derived state; a no-op (no revision bump) when unchanged. */
+    setDependencyState(taskId: string, state: TaskDependencyState | null): void {
+      const value = state ? JSON.stringify(state) : null;
+      conn.run(
+        `UPDATE tasks SET dependency_state = ? WHERE id = ? AND dependency_state IS NOT ?`,
+        [value, taskId, value],
+      );
+    },
+    /**
+     * The exactly-once auto-start claim: one compare-and-set UPDATE that only
+     * succeeds for an unclaimed, unarchived backlog task that still has
+     * dependencies. True when this caller won the claim.
+     */
+    claimDependencyAutoStart(taskId: string, at: number, state: TaskDependencyState): boolean {
+      const res = conn.run(
+        `UPDATE tasks SET dependency_started_at = ?, dependency_state = ?
+          WHERE id = ? AND dependency_started_at IS NULL AND "column" = 'backlog'
+            AND archived_at IS NULL AND depends_on IS NOT NULL`,
+        [at, JSON.stringify(state), taskId],
+      );
+      return res.changes > 0;
+    },
+    /** Give a claim back (the start never happened), with the state to show. */
+    releaseDependencyAutoStart(taskId: string, state: TaskDependencyState | null): void {
+      conn.run(
+        `UPDATE tasks SET dependency_started_at = NULL, dependency_state = ? WHERE id = ?`,
+        [state ? JSON.stringify(state) : null, taskId],
+      );
+    },
     pinnedBranches(): { id: string; branch: string | null; workdir: string; repositories: { path: string; branch: string | null }[] }[] {
       const rows = conn.query<{ id: string; branch: string | null; workdir: string; repositories: string | null }, []>(
         `SELECT id, branch, workdir, repositories FROM tasks

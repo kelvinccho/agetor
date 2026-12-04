@@ -1,5 +1,6 @@
 import { ANTIGRAVITY_GOOGLE_DEFAULT_MODE, antigravityDefaultMode, antigravitySignInClass } from "./antigravity-gate.ts";
 import { OPENCODE_DEFAULT_MODEL } from "./opencode.ts";
+import type { TaskDependencyState } from "./task-dependencies.ts";
 
 export type ColumnId = "backlog" | "ready" | "running" | "blocked" | "review" | "done";
 
@@ -2428,6 +2429,19 @@ export interface Task {
    * time; never patchable.
    */
   helperProfileId?: string | null;
+  /**
+   * Ids of the tasks this task waits on (docs/architecture/task-dependencies.md).
+   * Server-managed: written at create time and by `POST /tasks/:id/dependencies`
+   * (cycle- and self-checked), never by PATCH. Optional at the type level for
+   * fixture compatibility — `toTask` always sets it (`[]` when none).
+   */
+  dependsOn?: string[];
+  /**
+   * The waiting task's dependency status (waiting, blocked and why, or the
+   * auto-start record), written only by the core's dependency scheduler. Null
+   * when the task has no dependencies or was not evaluated yet.
+   */
+  dependencyState?: TaskDependencyState | null;
   /**
    * Per-task failover state for a harness account stack (see
    * {@link TaskHarnessState} and docs/architecture/harness-stacks.md).
