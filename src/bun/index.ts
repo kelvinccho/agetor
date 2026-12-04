@@ -71,6 +71,7 @@ import { liveSupervisor, requestSupervisorStop } from "./login-daemon-state.ts";
 import { acquireApiPort } from "./app-takeover.ts";
 import { bootReadySignal } from "./boot-gate.ts";
 import { startTasksChangedPush } from "./task-change-push.ts";
+import { startDependencyScheduler } from "./task-dependency-boot.ts";
 import { runPairPhone, runRemoteAccessBox } from "./remote-access-box.ts";
 import { startRemoteGateway, type RemoteGateway } from "./remote/gateway.ts";
 import {
@@ -633,6 +634,12 @@ runningTasksSnapshot.start();
 // Task-list push: every task revision or decoration change becomes one throttled
 // `tasks-changed` event on the global SSE stream (task-change-push.ts).
 startTasksChangedPush();
+
+// Task dependencies: one boot pass (re-evaluates every waiting task, recovers
+// an interrupted auto-start claim), then a debounced pass on every task
+// change (docs/architecture/task-dependencies.md). After the gate, like the
+// swap completion below: an auto-start is an ordinary `startTask`.
+startDependencyScheduler();
 
 // Complete (or visibly block) harness-stack swaps a restart interrupted. After
 // the gate: a completion mirrors config and copies a transcript, which must not

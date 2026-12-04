@@ -39,6 +39,7 @@ import {
 import { daemonLog } from "./daemon-log.ts";
 import { bootReadySignal } from "./boot-gate.ts";
 import { startTasksChangedPush } from "./task-change-push.ts";
+import { startDependencyScheduler } from "./task-dependency-boot.ts";
 import { installCoreLog, registerLogSecret } from "./core-log.ts";
 import { preferences, runs, setTaskDecorations, subagents } from "./db-async.ts";
 import { awaitDbReady, drainCoreForQuit } from "./boot-db.ts";
@@ -500,6 +501,12 @@ export async function runDaemon(): Promise<void> {
   // Task-list push: one throttled `tasks-changed` event per task revision or
   // decoration change on the global SSE stream (task-change-push.ts).
   startTasksChangedPush();
+
+  // Task dependencies: one boot pass (re-evaluates every waiting task, recovers
+  // an interrupted auto-start claim), then a debounced pass on every task
+  // change (docs/architecture/task-dependencies.md). After the gate, like the
+  // swap completion below: an auto-start is an ordinary `startTask`.
+  startDependencyScheduler();
 
   // Complete (or visibly block) harness-stack swaps a restart interrupted.
   // After the gate: a completion mirrors config and copies a transcript,

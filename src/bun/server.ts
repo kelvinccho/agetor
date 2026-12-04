@@ -379,6 +379,8 @@ import { duplicateAgentName } from "../shared/duplicate-name.ts";
 import { resolveSpeedInput } from "../shared/speed.ts";
 import { parseOpencodeServerInput } from "../shared/opencode.ts";
 import { duplicateAgentProfile } from "./duplicate-agent-profile.ts";
+import { editTaskDependencies } from "./task-dependencies.ts";
+import { MAX_TASK_DEPENDENCIES, type DependencyEdit } from "../shared/task-dependencies.ts";
 
 // Re-export so existing call sites (index.ts → webview URL) keep working.
 // `API_PORT` is a module-load snapshot for index.ts's BrowserWindow URL.
@@ -792,6 +794,25 @@ const MAX_PULL_TARGET_HEADS = 20;
  * run start/settle, terminal open and archive — a PATCH carrying it is
  * silently ignored like every other unlisted field.
  */
+/** `POST /tasks/:id/dependencies` body: `{ add?: string[], remove?: string[], clear?: boolean }`. */
+function parseDependencyEditBody(body: unknown): DependencyEdit | { error: string } {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "invalid JSON body" };
+  const b = body as Record<string, unknown>;
+  const ids = (v: unknown, name: string): string[] | { error: string } | undefined => {
+    if (v === undefined) return undefined;
+    if (!Array.isArray(v) || v.some((x) => typeof x !== "string")) return { error: `${name} must be an array of task ids` };
+    if (v.length > MAX_TASK_DEPENDENCIES * 5) return { error: `${name} is too long` };
+    return v as string[];
+  };
+  const add = ids(b.add, "add");
+  if (add && !Array.isArray(add)) return add;
+  const remove = ids(b.remove, "remove");
+  if (remove && !Array.isArray(remove)) return remove;
+  if (b.clear !== undefined && typeof b.clear !== "boolean") return { error: "clear must be a boolean" };
+  if (!add && !remove && b.clear !== true) return { error: "nothing to change: pass add, remove or clear" };
+  return { ...(add ? { add } : {}), ...(remove ? { remove } : {}), ...(b.clear === true ? { clear: true } : {}) };
+}
+
 const ALLOWED_PATCH_FIELDS = new Set<keyof Task>([
   "title", "prompt", "agent", "workdir", "column", "mode", "model", "effort", "speed", "fast", "maxMode", "taskType",
   "opencodeServer",
@@ -7342,6 +7363,24 @@ export function startApiServer(
       // not-multi, pipeline-step, detach-failed). The detach can wait on git
       // and on a queued teardown, so the request timeout is lifted like
       // archive's.
+      // Task dependencies (docs/architecture/task-dependencies.md): add,
+      // remove or clear the tasks this task waits on. Self-dependencies,
+      // unknown ids, hidden pipeline steps and cycles are 400 with a `code`;
+      // a step task is 409. Editing re-arms the one-time auto-start.
+      "/tasks/:id/dependencies": {
+        POST: authed(async (req) => {
+          const body = (await req.json().catch(() => null)) as unknown;
+          const edit = parseDependencyEditBody(body);
+          if ("error" in edit) return json({ error: edit.error }, { status: 400, headers: corsHeaders(req) });
+          const result = await editTaskDependencies(req.params.id, edit);
+          if ("task" in result) return json({ task: await withRunningSubagents(result.task) }, { headers: corsHeaders(req) });
+          return json(
+            result.code ? { error: result.error, code: result.code } : { error: result.error },
+            { status: result.status, headers: corsHeaders(req) },
+          );
+        }),
+      },
+
       "/tasks/:id/repositories/:name": {
         DELETE: authed(async (req) => {
           server.timeout(req, 0);
