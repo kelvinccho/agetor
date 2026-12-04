@@ -1,4 +1,5 @@
 import { getClient, type Flags } from "../context.ts";
+import { dependencyShowLines } from "../dependencies.ts";
 import { resolveTask } from "../resolve.ts";
 import { c, out, printJson } from "../output.ts";
 import { usageError } from "../usage.ts";
@@ -198,6 +199,13 @@ export async function cmdShow(args: string[], flags: Flags): Promise<void> {
   // The prompt can be third-party text (`agetor add --issue` quotes an issue
   // body): line breaks fold to spaces for this one-line summary, and control
   // and invisible characters are escaped so none reaches the terminal.
+  // Task dependencies (docs/architecture/task-dependencies.md): every one,
+  // with its state, then the auto-start record.
+  const depLines = dependencyShowLines(task);
+  if (depLines.length > 0) {
+    out(`  ${label("depends on")} ${depLines[0]}`);
+    for (const line of depLines.slice(1)) out(`    ${line}`);
+  }
   out(`  ${label("prompt")} ${c.dim(promptSummary(task.prompt))}`);
   if (pending.length > 0) {
     out(

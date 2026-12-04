@@ -10,6 +10,7 @@ import { flagValue } from "../args.ts";
 import { parseOpencodeServerFlag, parseSpeedFlag, usageError, warnOpencodeServerFlagIgnored } from "../usage.ts";
 import { escapeControlChars, escapeFreeText } from "../../shared/terminal-text.ts";
 import { isMultiRepoTask } from "../../shared/multi-repo.ts";
+import { matchCurrentDependencies, resolveDependencyRefs } from "../dependencies.ts";
 import type { Task, WorktreeTeardownResult } from "../../shared/types.ts";
 
 const COLUMN_IDS = COLUMNS.map((col) => col.id);
@@ -21,6 +22,9 @@ export async function cmdEdit(args: string[], flags: Flags): Promise<void> {
   let detachProfile = false;
   let opencodeServerIgnored = false;
   const removeRepos: string[] = [];
+  const addDeps: string[] = [];
+  const removeDeps: string[] = [];
+  let clearDeps = false;
   for (let i = 1; i < args.length; i++) {
     const a = args[i]!;
     const val = (allowDash = false) => flagValue(args, ++i, a, allowDash);
@@ -53,13 +57,17 @@ export async function cmdEdit(args: string[], flags: Flags): Promise<void> {
       case "--column": patch.column = val(); break;
       case "--detach-profile": detachProfile = true; break;
       case "--remove-repo": removeRepos.push(val()); break;
+      case "--depends-on": addDeps.push(val()); break;
+      case "--remove-dep": removeDeps.push(val()); break;
+      case "--clear-deps": clearDeps = true; break;
       default: break;
     }
   }
-  const nothingToPatch = Object.keys(patch).length === 0 && !detachProfile && removeRepos.length === 0;
+  const editsDeps = addDeps.length > 0 || removeDeps.length > 0 || clearDeps;
+  const nothingToPatch = Object.keys(patch).length === 0 && !detachProfile && removeRepos.length === 0 && !editsDeps;
   if (nothingToPatch && !opencodeServerIgnored) {
     throw new Error(
-      "nothing to edit — pass at least one of --title/--prompt/--agent/--workdir/--model/--mode/--effort/--speed/--fast/--no-fast/--max-mode/--no-max-mode/--type/--column/--detach-profile/--remove-repo",
+      "nothing to edit — pass at least one of --title/--prompt/--agent/--workdir/--model/--mode/--effort/--speed/--fast/--no-fast/--max-mode/--no-max-mode/--type/--column/--detach-profile/--remove-repo/--depends-on/--remove-dep/--clear-deps",
     );
   }
   if (patch.column && !COLUMN_IDS.includes(patch.column as (typeof COLUMN_IDS)[number])) {
@@ -91,6 +99,17 @@ export async function cmdEdit(args: string[], flags: Flags): Promise<void> {
     updated = await client.removeTaskRepository(updated.id, name);
     if (!flags.json) out(removedRepositoryLine(updated, name, before?.branch ?? null));
   }
+  // Dependencies (docs/architecture/task-dependencies.md): one request for
+  // every add/remove/clear; the core refuses a self-dependency or a cycle.
+  if (editsDeps) {
+    const add = await resolveDependencyRefs(client, addDeps);
+    const remove = matchCurrentDependencies(updated.dependsOn ?? [], removeDeps);
+    updated = await client.editTaskDependencies(updated.id, {
+      ...(add.length > 0 ? { add } : {}),
+      ...(remove.length > 0 ? { remove } : {}),
+      ...(clearDeps ? { clear: true } : {}),
+    });
+  }
   if (Object.keys(patch).length > 0) {
     try {
       updated = await client.patchTask(updated.id, patch);
@@ -112,7 +131,7 @@ export async function cmdEdit(args: string[], flags: Flags): Promise<void> {
   if (flags.json) return printJson(updated);
   // model/mode/effort changes are forwarded to a live claude session by the
   // server (reconcileTaskSession sends /model, /effort, cycles mode).
-  const changed = [...(detachProfile ? ["detach-profile"] : []), ...Object.keys(patch)];
+  const changed = [...(detachProfile ? ["detach-profile"] : []), ...(editsDeps ? ["dependencies"] : []), ...Object.keys(patch)];
   if (changed.length === 0) return; // only removals, each already reported
   out(`${c.green("✓")} updated ${c.dim(updated.id.slice(0, 8))} — ${changed.join(", ")}`);
 }
