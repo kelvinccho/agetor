@@ -1,4 +1,5 @@
 import type { Announcements, KeyboardCoordinateGetter } from "@dnd-kit/core";
+import { isScheduleDndId } from "./schedule.ts";
 
 /**
  * Keyboard dragging for the kanban board (dnd-kit `KeyboardSensor`).
@@ -108,7 +109,9 @@ export function nextColumnX(
 
 /** dnd-kit coordinate getter: ← → move the card to the neighbouring column,
  *  keeping its vertical position. The sensor scrolls the board when the target
- *  column is off-screen. */
+ *  column is off-screen. The schedule panel's blocks and queue items share
+ *  the board's `DndContext` but are not columns, so they are skipped; the
+ *  panel's own buttons are the keyboard path into a block. */
 export const boardKeyboardCoordinates: KeyboardCoordinateGetter = (event, { context, currentCoordinates }) => {
   if (event.code !== "ArrowLeft" && event.code !== "ArrowRight") {
     // Up / down would otherwise scroll the page under the held card.
@@ -118,11 +121,12 @@ export const boardKeyboardCoordinates: KeyboardCoordinateGetter = (event, { cont
   event.preventDefault();
   const columns: BoardColumnRect[] = [];
   for (const container of context.droppableContainers.getEnabled()) {
+    if (isScheduleDndId(String(container.id))) continue;
     const rect = context.droppableRects.get(container.id);
     if (rect) columns.push({ id: String(container.id), left: rect.left, width: rect.width });
   }
   const activeWidth = context.collisionRect?.width ?? context.draggingNodeRect?.width ?? 0;
-  let current: string | null = context.over ? String(context.over.id) : null;
+  let current: string | null = context.over && !isScheduleDndId(String(context.over.id)) ? String(context.over.id) : null;
   if (current == null && context.collisionRect) {
     const centre = context.collisionRect.left + context.collisionRect.width / 2;
     current = columns.find((c) => centre >= c.left && centre <= c.left + c.width)?.id ?? null;

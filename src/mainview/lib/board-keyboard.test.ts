@@ -101,6 +101,22 @@ describe("boardKeyboardCoordinates", () => {
     expect(out).toBeUndefined();
   });
 
+  test("schedule panel drop targets are not columns: arrows skip them", () => {
+    const rects = new Map<string, { left: number; width: number }>(COLS.map((c) => [c.id, { left: c.left, width: c.width }]));
+    // A schedule block and a queue item sitting just right of the first column.
+    rects.set("sched-block:b1", { left: COLS[0]!.left + 1, width: 50 });
+    rects.set("sched-item:t9", { left: COLS[0]!.left + 2, width: 50 });
+    const context = {
+      droppableContainers: { getEnabled: () => [...rects.keys()].map((id) => ({ id })) },
+      droppableRects: { get: (id: string) => rects.get(id) },
+      collisionRect: { left: 10, width: 240 },
+      draggingNodeRect: { width: 240 },
+      over: { id: "backlog" },
+    } as never;
+    const out = boardKeyboardCoordinates(key("ArrowRight").event, { active: "t1", currentCoordinates: { x: 10, y: 5 }, context });
+    expect(out).toEqual({ x: centred(COLS[1]!), y: 5 });
+  });
+
   test("up/down are swallowed so the page does not scroll under the card", () => {
     const k = key("ArrowDown");
     const out = boardKeyboardCoordinates(k.event, { active: "t1", currentCoordinates: { x: 0, y: 0 }, context: stubContext(null) });

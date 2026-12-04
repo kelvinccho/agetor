@@ -113,6 +113,7 @@ import { TASK_EVENTS_REPLAY_META_EVENT, taskListPath, type TaskDelta, type TaskL
 import { isTaskDelta, taskDeltaPath } from "../../shared/task-delta.ts";
 import { parseReplayMeta } from "../../shared/task-stream-resume.ts";
 import type { DiscoveredModel } from "../../shared/model-options.ts";
+import type { ScheduleAssignInput, ScheduleBlock, ScheduleBlockInput, ScheduleBlocksResponse } from "../../shared/schedule.ts";
 import type {
   BundleExportResponse,
   BundlePickResponse,
@@ -1896,6 +1897,19 @@ export const api = {
   moveTask: (id: string, column: ColumnId) =>
     j<Task>(`/tasks/${id}`, { method: "PATCH", body: JSON.stringify({ column }) }),
   deleteTask: (id: string) => j<void>(`/tasks/${id}`, { method: "DELETE" }),
+  /** Schedule blocks (contract: src/shared/schedule.ts). A core without the
+   *  scheduler answers 404, which `useSchedule` reads as "not available". */
+  listScheduleBlocks: () => j<ScheduleBlocksResponse>("/schedule/blocks"),
+  // retry: false — a replay would create the block twice.
+  createScheduleBlock: (input: ScheduleBlockInput) =>
+    j<ScheduleBlock>("/schedule/blocks", { method: "POST", body: JSON.stringify(input) }, { retry: false }),
+  updateScheduleBlock: (id: string, patch: Partial<ScheduleBlockInput>) =>
+    j<ScheduleBlock>(`/schedule/blocks/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteScheduleBlock: (id: string) => j<void>(`/schedule/blocks/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /** Into a block, between blocks, a reorder, or out (`blockId: null`); the
+   *  answer is every block. Idempotent: the same input lands the same place. */
+  assignSchedule: (input: ScheduleAssignInput) =>
+    j<ScheduleBlocksResponse>("/schedule/assign", { method: "POST", body: JSON.stringify(input) }),
   // `pending: true` (optional): the server returned before the agent spawn
   // finished; the run row already exists (task-details-blank-while-session-restores.md §3.1).
   startTask: (id: string) => j<{ runId: string; pending?: true }>(`/tasks/${id}/start`, { method: "POST" }),

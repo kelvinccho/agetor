@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import type { ColumnId, HarnessLimitState, HarnessStack, Task } from "../../../shared/types.ts";
 import { TaskCard } from "./TaskCard";
+import type { TaskScheduleInfo } from "@/lib/schedule";
 
 interface Props {
   id: ColumnId;
@@ -47,6 +48,9 @@ interface Props {
    *  button reads `aria-expanded`. Compared below: opening or closing a menu
    *  re-renders each column, and only the affected card re-renders its DOM. */
   menuTaskId?: string | null;
+  /** Each scheduled task's place (`scheduleIndex`), passed to its card. App
+   *  rebuilds it only when the blocks change, so it is compared by identity. */
+  scheduleByTask?: ReadonlyMap<string, TaskScheduleInfo>;
 }
 
 /** Array is considered unchanged when same length and every element is the
@@ -61,7 +65,7 @@ function sameTasks(a: Task[], b: Task[]): boolean {
   return a.every((t, i) => t === b[i]);
 }
 
-function ColumnImpl({ id, label, tasks, homeDir, stacks = [], limitStates = [], onStart, onCancel, onOpen, onOpenAttention, onReviewPipeline, onMarkDone, emptyHint, selectedTaskId, onContextMenu, menuTaskId }: Props) {
+function ColumnImpl({ id, label, tasks, homeDir, stacks = [], limitStates = [], onStart, onCancel, onOpen, onOpenAttention, onReviewPipeline, onMarkDone, emptyHint, selectedTaskId, onContextMenu, menuTaskId, scheduleByTask }: Props) {
   const { setNodeRef, isOver } = useDroppable({ id });
   return (
     <div
@@ -97,6 +101,7 @@ function ColumnImpl({ id, label, tasks, homeDir, stacks = [], limitStates = [], 
             isOpen={t.id === selectedTaskId}
             onContextMenu={onContextMenu}
             menuOpen={t.id === menuTaskId}
+            schedule={scheduleByTask?.get(t.id)}
           />
         ))}
       </div>
@@ -134,5 +139,6 @@ export const Column = memo(ColumnImpl, (prev, next) => (
   prev.selectedTaskId === next.selectedTaskId &&
   prev.onContextMenu === next.onContextMenu &&
   prev.menuTaskId === next.menuTaskId &&
+  prev.scheduleByTask === next.scheduleByTask &&
   sameTasks(prev.tasks, next.tasks)
 ));

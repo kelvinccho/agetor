@@ -72,6 +72,11 @@ import { publishBackgroundStatus } from "@/lib/background";
 import { publishRemoteChanged, remoteActionToast } from "@/lib/remote-access-store";
 import { applyPhoneTerminalEvent, seedPhoneTerminals } from "@/lib/phone-terminal";
 import { QuitConfirmDialog } from "@/components/QuitConfirmDialog";
+import { SchedulePanel } from "@/components/schedule/SchedulePanel";
+import { ScheduleBlockDialog } from "@/components/schedule/ScheduleBlockDialog";
+import { useSchedule } from "@/lib/use-schedule";
+import { resolveScheduleDrop, scheduleDndLabel, scheduleIndex, scheduleTaskIdOf } from "@/lib/schedule";
+import { isSchedulableTask, type ScheduleAssignInput, type ScheduleBlock } from "../shared/schedule.ts";
 import type { QuitRequestEvent } from "@/lib/quit-dialog";
 import { publishPipelineGlobalEvent } from "@/lib/pipeline-events";
 import { parseThemePreference } from "@/lib/theme";
@@ -2216,6 +2221,34 @@ function AppInner() {
     setError(e instanceof Error ? e.message : String(e));
   }, []);
 
+  // --- Schedule blocks (lib/use-schedule.ts, contract src/shared/schedule.ts):
+  // low-priority backlog tasks queued to run automatically in a time window.
+  // The panel stays hidden on a core without the scheduler. ---
+  const schedule = useSchedule(surfaceError);
+  const { assign: assignSchedule, deleteBlock: deleteScheduleBlock, getBlocks: getScheduleBlocks } = schedule;
+  const scheduleByTask = useMemo(() => scheduleIndex(schedule.blocks), [schedule.blocks]);
+  const scheduleTitles = useMemo(() => new Map(tasks.map((t) => [t.id, { id: t.id, title: t.title }])), [tasks]);
+  const schedulableTasks = useMemo(
+    () => nonStepTasks.filter((t) => isSchedulableTask(t) && !scheduleByTask.has(t.id)).map((t) => ({ id: t.id, title: t.title })),
+    [nonStepTasks, scheduleByTask],
+  );
+  // Null: closed. `block` null: creating one.
+  const [blockDialog, setBlockDialog] = useState<{ block: ScheduleBlock | null } | null>(null);
+  const openNewBlock = useCallback(() => setBlockDialog({ block: null }), []);
+  const openEditBlock = useCallback((block: ScheduleBlock) => setBlockDialog({ block }), []);
+  const confirmDeleteBlock = useCallback(async (b: ScheduleBlock) => {
+    const n = b.queue.length;
+    const ok = await confirm({
+      title: `Delete “${b.name}”?`,
+      description: n > 0 ? `${n} queued ${n === 1 ? "task stays" : "tasks stay"} in the backlog, unscheduled.` : undefined,
+      confirmLabel: "Delete",
+      variant: "destructive",
+    });
+    if (ok) await deleteScheduleBlock(b.id);
+  }, [confirm, deleteScheduleBlock]);
+  const onDeleteBlockClick = useCallback((b: ScheduleBlock) => void confirmDeleteBlock(b), [confirmDeleteBlock]);
+  const onScheduleAssign = useCallback((input: ScheduleAssignInput) => void assignSchedule(input), [assignSchedule]);
+
   // `data-board-drag` on <body> while a card is held: the run panel's document
   // Escape handler leaves the key to dnd-kit's cancel instead of also closing.
   //
@@ -2239,6 +2272,14 @@ function AppInner() {
   const onDragEnd = useCallback(async (e: DragEndEvent) => {
     setBoardDragging(false);
     const id = String(e.active.id);
+    // A drop into, within or out of a schedule block (lib/schedule.ts). Null
+    // means the schedule has no part in it: an ordinary column move.
+    const scheduled = resolveScheduleDrop(id, e.over ? String(e.over.id) : null, getScheduleBlocks(), tasksRef.current);
+    if (scheduled) {
+      if (scheduled.kind === "assign") await assignSchedule(scheduled.input);
+      else if (scheduled.kind === "refuse") toast(scheduled.reason);
+      return;
+    }
     const col = e.over?.id as ColumnId | undefined;
     if (!col) return;
     const t = tasksRef.current.find((x) => x.id === id);
@@ -2264,19 +2305,20 @@ function AppInner() {
       // Server didn't accept the move — re-sync the optimistic UI.
       await refresh();
     }
-  }, [refresh, surfaceError]);
+  }, [refresh, surfaceError, getScheduleBlocks, assignSchedule]);
 
   // Live-region wording for a keyboard drag: task titles and column labels,
   // never dnd-kit's default of the draggable id (a task UUID). Lookups read
   // `tasksRef`, so this is built once and `DndContext`'s props stay stable.
   const boardAccessibility = useMemo(() => ({
     announcements: makeBoardAnnouncements(
-      (id) => tasksRef.current.find((t) => t.id === id)?.title ?? "",
-      (id) => COLUMNS.find((c) => c.id === id)?.label ?? "",
+      (id) => tasksRef.current.find((t) => t.id === scheduleTaskIdOf(id))?.title ?? "",
+      (id) => COLUMNS.find((c) => c.id === id)?.label
+        ?? scheduleDndLabel(id, getScheduleBlocks(), (taskId) => tasksRef.current.find((t) => t.id === taskId)?.title ?? ""),
     ),
     screenReaderInstructions: { draggable: BOARD_SCREEN_READER_INSTRUCTIONS },
     restoreFocus,
-  }), [restoreFocus]);
+  }), [restoreFocus, getScheduleBlocks]);
 
   // `startTask` materializes the worktree, which can re-pin the branch when a
   // create-time uniqueness race is only detectable once the branch actually
@@ -3072,8 +3114,20 @@ const runTaskMenuAction = useCallback((action: TaskMenuAction, snapshot: Task, r
                             selectedTaskId={selected?.id ?? null}
                             onContextMenu={openTaskMenu}
                             menuTaskId={taskMenu?.task.id ?? null}
+                            scheduleByTask={scheduleByTask}
                           />
                         ))}
+                        {schedule.available && archivedView !== "archived" && (
+                          <SchedulePanel
+                            blocks={schedule.blocks}
+                            tasksById={scheduleTitles}
+                            schedulable={schedulableTasks}
+                            onNewBlock={openNewBlock}
+                            onEditBlock={openEditBlock}
+                            onDeleteBlock={onDeleteBlockClick}
+                            onAssign={onScheduleAssign}
+                          />
+                        )}
                       </div>
                     </DndContext>
                   </div>
@@ -3243,6 +3297,15 @@ const runTaskMenuAction = useCallback((action: TaskMenuAction, snapshot: Task, r
         onOpenSettingsAgents={openSettingsAgentsFromGit}
       />
       <QuitConfirmDialog request={quitRequest} onClose={() => setQuitRequest(null)} />
+      {blockDialog && (
+        <ScheduleBlockDialog
+          key={blockDialog.block?.id ?? "new"}
+          open
+          block={blockDialog.block}
+          onClose={() => setBlockDialog(null)}
+          onSave={(input) => (blockDialog.block ? schedule.updateBlock(blockDialog.block.id, input) : schedule.createBlock(input))}
+        />
+      )}
       <ImportSessionsDialog
         open={importSessionsOpen}
         onClose={() => setImportSessionsOpen(false)}
